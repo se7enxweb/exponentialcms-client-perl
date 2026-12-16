@@ -1,0 +1,10 @@
+/Makefile
+/Makefile.old
+/MYMETA.*
+/blib/
+/pm_to_blib
+/dist/
+/ExponentialCMS-Client-*
+/local/
+/.build/
+*.bak

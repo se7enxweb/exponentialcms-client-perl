@@ -1,0 +1,9 @@
+Revision history for ExponentialCMS-Client
+
+The full notes are in CHANGELOG.md.
+
+0.0.1  2026-12-16
+    - The Perl client of the Exponential content REST API /api/content/v1, generated from the kernel's core
+      contract (OpenAPI 3.1, schema da5fb4df49c5).
+    - HTTP::Tiny with IO::Socket::SSL by default; optional LWP::UserAgent and Mojo::UserAgent transports.
+    - Errors with the RFC 9457 problem details, responses with ETag and schema hash, each_child, check.

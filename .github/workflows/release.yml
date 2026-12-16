@@ -1,0 +1,81 @@
+name: Release
+
+# A tag v<version> on main whose version is $VERSION of lib/ExponentialCMS/Client.pm becomes a GitHub release with the
+# CPAN distribution ExponentialCMS-Client-<version>.tar.gz and SHA256SUMS and, once the owner has set the repository
+# secrets PAUSE_USERNAME and PAUSE_PASSWORD (OWNER-CHECKLIST.md), the same distribution on CPAN through PAUSE. A
+# published version is never changed or replaced; the next fix is the next version (0.0.9, 0.0.10).
+
+on:
+  push:
+    tags: ['v*']
+  # A tag whose push started no run, or CPAN after the PAUSE credentials were set: run it by hand
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The existing tag v<version> to release'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: The tag is on main and is the version of the distribution
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          version="${tag#v}"
+          grep -qx "our \$VERSION = '$version';" lib/ExponentialCMS/Client.pm || { echo "::error::lib/ExponentialCMS/Client.pm is not version $version"; exit 1; }
+          grep -q "^## $version\$" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section $version"; exit 1; }
+          git fetch --quiet origin main
+          git merge-base --is-ancestor "$(git rev-parse HEAD)" origin/main || { echo "::error::the tag is not on main"; exit 1; }
+          { echo "TAG=$tag"; echo "VERSION=$version"; echo "DIST=ExponentialCMS-Client-$version.tar.gz"; } >> "$GITHUB_ENV"
+      - uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: "5.40"
+      - name: Test before releasing
+        run: |
+          cpanm --quiet --installdeps .
+          prove -l t
+      - name: The CPAN distribution
+        run: |
+          perl Makefile.PL
+          make
+          make disttest
+          make dist
+          mkdir -p dist
+          mv "$DIST" dist/
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+      - name: GitHub release with the distribution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "the release $TAG exists; it is never changed"; exit 0; fi
+          notes=$(awk "/^## $VERSION\$/{f=1;next} /^## /{f=0} f" CHANGELOG.md)
+          gh release create "$TAG" --title "$TAG" --notes "$notes" dist/*
+      - name: CPAN through PAUSE (ExponentialCMS-Client), never a version that is there already
+        env:
+          PAUSE_USERNAME: ${{ secrets.PAUSE_USERNAME }}
+          PAUSE_PASSWORD: ${{ secrets.PAUSE_PASSWORD }}
+        run: |
+          if [ -z "$PAUSE_USERNAME" ] || [ -z "$PAUSE_PASSWORD" ]; then
+            echo "::notice::PAUSE_USERNAME and PAUSE_PASSWORD are not set: not uploaded to CPAN (OWNER-CHECKLIST.md)"; exit 0
+          fi
+          found=$(curl -fsS "https://fastapi.metacpan.org/v1/release/_search?q=name:ExponentialCMS-Client-$VERSION&size=1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["hits"]["total"])')
+          if [ "$found" != "0" ]; then echo "ExponentialCMS-Client $VERSION is on CPAN already"; exit 0; fi
+          cpanm --quiet --notest CPAN::Uploader
+          printf 'user %s\npassword %s\n' "$PAUSE_USERNAME" "$PAUSE_PASSWORD" > "$RUNNER_TEMP/pause"
+          chmod 600 "$RUNNER_TEMP/pause"
+          cpan-upload --config "$RUNNER_TEMP/pause" "dist/$DIST"
+          echo "PASS ExponentialCMS-Client $VERSION uploaded to PAUSE"

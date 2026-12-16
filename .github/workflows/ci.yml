@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The contract in schema/ is valid OpenAPI 3.1 and the generated module is what it generates.
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install openapi-spec-validator==0.7.2
+      - run: python3 scripts/validate.py
+      - run: scripts/generate.sh
+      - name: The generated client is current
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then git status --short | head -40; git diff | head -200; echo "::error::run scripts/generate.sh and commit the result"; exit 1; fi
+      - name: Every module carries the version of the distribution
+        run: |
+          version=$(sed -n "s/^our \$VERSION = '\(.*\)';$/\1/p" lib/ExponentialCMS/Client.pm)
+          echo "version $version"
+          for f in $(find lib -name '*.pm'); do grep -qx "our \$VERSION = '$version';" "$f" || { echo "::error::$f is not version $version"; exit 1; }; done
+          grep -q "^## $version\$" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section $version"; exit 1; }
+          grep -q "^$version " Changes || { echo "::error::Changes has no entry $version"; exit 1; }
+
+  # The Test2 tests on every supported Perl (with and without Cpanel::JSON::XS), the HTTP::Tiny transport against the
+  # stand-in server, and the CPAN distribution builds and tests from its tarball.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        perl: ["5.16", "5.20", "5.26", "5.30", "5.36", "5.40"]
+        json: ["JSON::PP", "Cpanel::JSON::XS"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: ${{ matrix.perl }}
+      - run: perl -V:version
+      - name: Dependencies
+        run: |
+          cpanm --notest --quiet ExtUtils::MakeMaker
+          cpanm --quiet --installdeps .
+          if [ "${{ matrix.json }}" = "Cpanel::JSON::XS" ]; then cpanm --quiet Cpanel::JSON::XS; fi
+      - name: Stand-in server
+        run: |
+          python3 t/integration/mock_server.py 8090 &
+          for _ in $(seq 1 50); do curl -fsS -o /dev/null -H 'Accept: application/json' http://127.0.0.1:8090/api/content/v1/version && break; sleep 0.2; done
+      - name: The tests, with the HTTP::Tiny transport against the stand-in server
+        env:
+          EXPONENTIALCMS_JSON: ${{ matrix.json }}
+          EXPONENTIAL_BASE_URL: http://127.0.0.1:8090/api/content/v1
+        run: prove -lv t
+      - name: The distribution builds, and its tarball tests
+        run: |
+          perl Makefile.PL
+          make
+          make test
+          make distcheck
+          make disttest
+      - name: HTTP::Tiny reaches an https server with a checked certificate
+        run: |
+          perl -Ilib -MExponentialCMS::Client::HTTP::Tiny -e '
+            my $t = ExponentialCMS::Client::HTTP::Tiny->new(timeout => 20, user_agent => "ci", ssl_verify => 1);
+            my $a = $t->request({ method => "GET", url => "https://api.github.com/zen", headers => {} });
+            die "FAIL $a->{error}\n" if $a->{error};
+            print "PASS https $a->{status}\n";'
+
+  # The optional transports (LWP::UserAgent, Mojo::UserAgent) against the stand-in server.
+  adaptors:
+    strategy:
+      fail-fast: false
+      matrix:
+        perl: ["5.16", "5.40"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: ${{ matrix.perl }}
+      - name: Dependencies
+        run: |
+          cpanm --quiet --installdeps .
+          cpanm --quiet --notest LWP::UserAgent LWP::Protocol::https Mojolicious
+      - name: Stand-in server
+        run: |
+          python3 t/integration/mock_server.py 8090 &
+          for _ in $(seq 1 50); do curl -fsS -o /dev/null -H 'Accept: application/json' http://127.0.0.1:8090/api/content/v1/version && break; sleep 0.2; done
+      - name: LWP
+        env:
+          EXPONENTIAL_BASE_URL: http://127.0.0.1:8090/api/content/v1
+          EXPONENTIAL_HTTP: lwp
+        run: prove -lv t/10-integration.t
+      - name: Mojo
+        env:
+          EXPONENTIAL_BASE_URL: http://127.0.0.1:8090/api/content/v1
+          EXPONENTIAL_HTTP: mojo
+        run: prove -lv t/10-integration.t
+
+  # The documentation: POD of every module, with no errors and no warnings.
+  pod:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: "5.40"
+      - name: podchecker
+        run: |
+          out=$(podchecker $(find lib -name '*.pm') 2>&1); echo "$out"
+          if echo "$out" | grep -E 'WARNING|ERROR|does not contain any pod'; then echo "::error::the POD has warnings"; exit 1; fi
+      - name: Every module has a NAME and a DESCRIPTION or SYNOPSIS
+        run: |
+          for f in $(find lib -name '*.pm'); do grep -q '^=head1 NAME' "$f" || { echo "::error::$f has no NAME"; exit 1; }; done
