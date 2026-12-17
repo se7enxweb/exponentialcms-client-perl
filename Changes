@@ -2,6 +2,11 @@ Revision history for ExponentialCMS-Client
 
 The full notes are in CHANGELOG.md.
 
+0.0.2  2026-12-17
+    - Generated from the kernel's current core contract (schema 32822b8b68a6), with the editorial, media and
+      access feature sets: every operation, POST, PUT, PATCH and DELETE too, with JSON request bodies.
+    - List parameters are sent comma separated; resolve() sends a URL alias as urlAlias and as path.
+
 0.0.1  2026-12-16
     - The Perl client of the Exponential content REST API /api/content/v1, generated from the kernel's core
       contract (OpenAPI 3.1, schema da5fb4df49c5).

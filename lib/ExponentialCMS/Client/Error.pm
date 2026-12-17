@@ -6,7 +6,7 @@ use warnings;
 
 use overload '""' => sub { $_[0]->message }, 'bool' => sub { 1 }, fallback => 1;
 
-our $VERSION = '0.0.1';
+our $VERSION = '0.0.2';
 
 sub new {
     my ($class, %fields) = @_;

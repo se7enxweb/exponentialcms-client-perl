@@ -4,7 +4,7 @@ use 5.016;
 use strict;
 use warnings;
 
-our $VERSION = '0.0.1';
+our $VERSION = '0.0.2';
 
 sub new {
     my ($class, %settings) = @_;
@@ -24,7 +24,8 @@ sub request {
     my ($self, $request) = @_;
     my %headers = %{ $request->{headers} };
     delete $headers{'User-Agent'};
-    my $tx = $self->{ua}->build_tx($request->{method} => $request->{url} => \%headers);
+    my $tx = $self->{ua}->build_tx($request->{method} => $request->{url} => \%headers,
+        defined $request->{body} ? ($request->{body}) : ());
     $tx = $self->{ua}->start($tx);
     my $res = $tx->res;
     unless ($res->code) {
