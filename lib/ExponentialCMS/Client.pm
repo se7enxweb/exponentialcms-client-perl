@@ -351,10 +351,11 @@ sub _check {
 
 sub check {
     my (undef, $name, $value) = @_;
-    return (0, 'no schema ' . ($name // 'undef'))
-        unless defined $name && $ExponentialCMS::Client::Generated::SCHEMAS{$name};
-    my $why = _check({ kind => 'ref', name => $name }, $value, $name);
-    return defined $why ? (0, $why) : (1, undef);
+    my $why = defined $name && $ExponentialCMS::Client::Generated::SCHEMAS{$name}
+        ? _check({ kind => 'ref', name => $name }, $value, $name)
+        : 'no schema ' . ($name // 'undef');
+    my $ok = defined $why ? 0 : 1;
+    return wantarray ? ($ok, $why) : $ok;
 }
 
 1;
@@ -480,7 +481,8 @@ A field of a content (C<< $content->{fields}{$name} >>), C<undef> when it is not
 
     my ($ok, $why) = ExponentialCMS::Client->check('ContentPage', $page);
 
-Does a decoded value follow a schema of the contract? Properties the schema does not name are allowed (a newer
+Does a decoded value follow a schema of the contract? In list context the answer and, when it does not, where
+(the first place); in scalar context only the answer (1 or 0). Properties the schema does not name are allowed (a newer
 installation may send more), and so are enum values this client does not know.
 
 =head2 schemas, operations, operation

@@ -90,6 +90,7 @@ jobs:
           perl-version: ${{ matrix.perl }}
       - name: Dependencies
         run: |
+          cpanm --notest --quiet ExtUtils::MakeMaker
           cpanm --quiet --installdeps .
           cpanm --quiet --notest LWP::UserAgent LWP::Protocol::https Mojolicious
       - name: Stand-in server
