@@ -4,7 +4,7 @@ use 5.016;
 use strict;
 use warnings;
 
-our $VERSION = '0.0.1';
+our $VERSION = '0.0.2';
 
 sub new {
     my ($class, %settings) = @_;
@@ -25,7 +25,7 @@ sub request {
     my ($self, $request) = @_;
     my %headers = %{ $request->{headers} };
     delete $headers{'User-Agent'};
-    my $http = HTTP::Request->new($request->{method}, $request->{url}, [%headers]);
+    my $http = HTTP::Request->new($request->{method}, $request->{url}, [%headers], $request->{body});
     my $answer = $self->{ua}->request($http);
     # LWP answers a failed connection with a response it made itself, marked "Client-Warning: Internal response"
     if (($answer->header('Client-Warning') // '') eq 'Internal response') {

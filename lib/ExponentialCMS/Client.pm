@@ -11,7 +11,7 @@ use ExponentialCMS::Client::JSON ();
 use ExponentialCMS::Client::Error ();
 use ExponentialCMS::Client::Response ();
 
-our $VERSION = '0.0.1';
+our $VERSION = '0.0.2';
 
 our $USER_AGENT = "exponentialcms-client-perl/$VERSION";
 our $SCHEMA_HASH = $ExponentialCMS::Client::Generated::SCHEMA_HASH;
@@ -106,11 +106,25 @@ sub _is_integer {
     return defined $value && !ref $value && $value =~ /\A-?[0-9]+\z/;
 }
 
-# The text a parameter is sent as, or undef and a message.
+# The text a parameter is sent as, or undef and a message. A list parameter (style form, explode false) answers its
+# values percent-encoded and comma separated; an array reference gives the values, a string is taken as the values
+# written comma separated.
 sub _param_text {
     my ($param, $value) = @_;
     my $kind = $param->{type}{kind};
     my $name = $param->{name};
+    if ($kind eq 'list') {
+        return join ',', map { _encode($_) } split /,/, $value, -1 if !ref $value;
+        return (undef, "$name must be a list") unless ref $value eq 'ARRAY';
+        my $item = { %$param, type => $param->{type}{of} };
+        my @texts;
+        for my $index (0 .. $#$value) {
+            my ($text, $message) = _param_text($item, $value->[$index]);
+            return (undef, "$message (item " . ($index + 1) . ')') unless defined $text;
+            push @texts, _encode($text);
+        }
+        return join ',', @texts;
+    }
     return (undef, "$name must be a single value") if ref $value && !_is_boolean($value);
     if ($kind eq 'integer') {
         return (undef, "$name must be an integer") unless _is_integer($value);
@@ -146,7 +160,7 @@ sub _encode {
 sub build_request {
     my ($self, $op, $args) = @_;
     my %values;
-    my %known;
+    my %known = $op->{body} ? (body => 1) : ();
     for my $param (@{ $op->{params} }) {
         @known{ $param->{name}, $param->{wire} } = (1, 1);
         my $value = exists $args->{ $param->{name} } ? $args->{ $param->{name} } : $args->{ $param->{wire} };
@@ -175,7 +189,8 @@ sub build_request {
         my $value = $values{ $param->{name} };
         next unless defined $value;
         if ($param->{location} eq 'query') {
-            push @query, _encode($param->{wire}) . '=' . _encode($value);
+            # a list parameter is percent-encoded already, its commas stay
+            push @query, _encode($param->{wire}) . '=' . ($param->{type}{kind} eq 'list' ? $value : _encode($value));
         }
         elsif ($param->{location} eq 'header') {
             $headers{ $param->{wire} } = $value;
@@ -183,7 +198,24 @@ sub build_request {
     }
     my $url = $self->{base_url} . '/' . join('/', @path);
     $url .= '?' . join('&', @query) if @query;
-    return { method => 'GET', url => $url, headers => \%headers, timeout => $self->{timeout} };
+    my $body;
+    if ($op->{body}) {
+        my $given = $args->{body};
+        if (!defined $given) {
+            die _invalid($op, 'body is required') if $op->{body}{required};
+        }
+        else {
+            die _invalid($op, 'body must be a hash reference') unless ref $given eq 'HASH';
+            $body = eval { ExponentialCMS::Client::JSON::encode($given) };
+            if (my $why = $@) {
+                $why =~ s/ at \S+ line \d+.*//s;
+                die _invalid($op, "body: $why");
+            }
+            $headers{'Content-Type'} = 'application/json';
+        }
+    }
+    return { method => $op->{http_method} // 'GET', url => $url, headers => \%headers,
+             defined $body ? (body => $body) : (), timeout => $self->{timeout} };
 }
 
 # The ExponentialCMS::Client::Response of an answer of the transport; dies with an error for anything but 2xx and
@@ -241,6 +273,8 @@ sub call {
 
 for my $op (@ExponentialCMS::Client::Generated::OPERATIONS) {
     my @required = map { $_->{name} } grep { $_->{required} } @{ $op->{params} };
+    # a required request body is the argument after the required parameters
+    push @required, 'body' if $op->{body} && $op->{body}{required};
     my $method = $op->{method};
     my $arguments = sub {
         my ($positional) = @_;
@@ -287,6 +321,16 @@ sub each_child {
     return $count;
 }
 
+# The content at a URL alias ('/about-us'; '/' is the root of the siteaccess), with the options of resolve_path. The
+# alias is sent as urlAlias and as path: a current kernel takes urlAlias when both are there, and an older one, which
+# asks for path, still answers.
+sub resolve {
+    my ($self, $alias, $options) = @_;
+    die _invalid($OPERATIONS{resolve_path}, 'the options must be a hash reference')
+        if defined $options && ref $options ne 'HASH';
+    return $self->call('resolve_path', { %{ $options || {} }, url_alias => $alias, path => $alias });
+}
+
 sub field {
     my (undef, $content, $name) = @_;
     return undef unless ref $content eq 'HASH' && ref $content->{fields} eq 'HASH';
@@ -323,6 +367,9 @@ sub _check {
     }
     elsif ($kind eq 'map') {
         return "$path is not an object" unless ref $value eq 'HASH';
+    }
+    elsif ($kind eq 'any') {
+        # a oneOf of several shapes, a list of several types: any JSON value
     }
     elsif ($kind eq 'list') {
         return "$path is not a list" unless ref $value eq 'ARRAY';
@@ -392,12 +439,16 @@ ExponentialCMS::Client - Perl client of the Exponential content REST API
 =head1 DESCRIPTION
 
 The client of the Exponential content REST API (C</api/content/v1>), generated from the kernel's core contract
-(OpenAPI 3.1). Every operation of the contract (L<ExponentialCMS::Client::Generated>) is a method of the client:
-C<list_classes>, C<get_class>, C<get_content>, C<get_content_by_remote_id>, C<get_location>, C<list_children>,
-C<resolve_path>, C<search>, C<get_version> and C<get_open_api_document>. The required parameters are positional, in
-contract order; the optional ones go in a hash reference after them, by their snake_case name (C<limit>, C<offset>,
-C<cursor>, C<sort>, C<order>, C<class>, C<depth>, C<lang>, C<image_aliases>, C<if_none_match> ...) or their name in
-the contract. Arguments are checked against the contract (types, enums, ranges) before anything is sent.
+(OpenAPI 3.1). Every operation of the contract (L<ExponentialCMS::Client::Generated>) is a method of the client, GET,
+POST, PUT, PATCH and DELETE alike: C<get_content>, C<list_children>, C<search>, C<resolve_path>, the editorial
+operations (C<editorial_drafts_create>, C<editorial_drafts_publish>, C<editorial_location_move> ...), the media and
+access operations and the rest of the list in L<ExponentialCMS::Client::Generated>. The required parameters are
+positional, in contract order, then the request body when the operation requires one; the optional ones go in a hash
+reference after them, by their snake_case name (C<limit>, C<offset>, C<cursor>, C<sort>, C<order>, C<class>,
+C<depth>, C<lang>, C<image_aliases>, C<if_none_match> ..., and C<body> for an optional request body) or their name in
+the contract. A body is a hash reference with the names of the API, sent as C<application/json>; a list parameter
+is an array reference, sent comma separated. Arguments are checked against the contract (types, enums, ranges)
+before anything is sent.
 
 A method answers the decoded JSON (hashes and arrays; JSON null is C<undef>, true and false are JSON::PP::Boolean
 objects). Every method has a C<_response> variant that answers an L<ExponentialCMS::Client::Response> with the value,
@@ -442,7 +493,7 @@ Seconds a request may take (30).
 The transport: C<tiny> (L<HTTP::Tiny> with L<IO::Socket::SSL>, the default), C<lwp> (L<LWP::UserAgent>), C<mojo>
 (L<Mojo::UserAgent>), an object with a C<request> method or a code reference. The LWP and Mojo adaptors load their
 module only when chosen. A transport gets a hash reference C<{ method, url, headers, timeout }> and answers
-C<{ status, headers, body }> (header names in lower case) or C<{ error =E<gt> $message }> when there is no answer.
+C<{ status, headers, body }> (header names in lower case); a request with a body also has C<body> (JSON text) or C<{ error =E<gt> $message }> when there is no answer.
 
 =item ssl_verify
 
@@ -458,6 +509,16 @@ C<{ status, headers, body }> (header names in lower case) or C<{ error =E<gt> $m
     my $response = $client->get_content_response(57, { if_none_match => $etag });
 
 One method and one C<_response> method per operation of the contract (list above).
+
+    my $result = $client->editorial_location_move(59, { newParentNodeId => 2 });
+    $client->editorial_location_remove(59, { body => { moveToTrash => JSON::PP::false } });
+
+=head2 resolve
+
+    my $content = $client->resolve('/about-us', { lang => 'eng-GB' });
+
+The content at a URL alias. The alias is sent as C<urlAlias> and as C<path>, so that kernels from before
+C<urlAlias> answer too.
 
 =head2 call, call_response
 

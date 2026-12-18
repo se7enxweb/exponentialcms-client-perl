@@ -29,6 +29,17 @@ is $err->kind, 'api', '404 has problem details';
 ok $err->is_not_found, 'is_not_found';
 is $err->code, 'not_found', 'the code';
 
+is $client->resolve('/about-us')->{id}, 57, 'resolve sends the alias as urlAlias and path';
+
+my $moved = $client->editorial_location_move(59, { newParentNodeId => 2 });
+is $moved->{status}, 'DONE', 'a POST sends its JSON body';
+is $moved->{nodeId}, 59, 'and reads the answer';
+
+$err = dies { $client->editorial_location_move(59, { newParentNodeId => 3 }) };
+is $err->kind, 'api', 'a problem answer to a POST';
+is $err->status, 400, 'its status';
+is $err->code, 'bad_request', 'its code';
+
 my $page = $client->list_children(2, { limit => 2 });
 is $page->{total}, 42, 'list_children reads a page';
 is scalar @{ $page->{items} }, 2, 'two items';

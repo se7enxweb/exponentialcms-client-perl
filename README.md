@@ -32,7 +32,7 @@ Until the distribution is on CPAN, install the tarball of a
 [GitHub release](https://github.com/se7enxweb/exponentialcms-client-perl/releases):
 
 ```sh
-cpanm https://github.com/se7enxweb/exponentialcms-client-perl/releases/download/v0.0.1/ExponentialCMS-Client-0.0.1.tar.gz
+cpanm https://github.com/se7enxweb/exponentialcms-client-perl/releases/download/v0.0.2/ExponentialCMS-Client-0.0.2.tar.gz
 ```
 
 ## Use
@@ -58,13 +58,21 @@ if (my $err = $@) {
     die $err unless ref $err && $err->is_not_found;
     print "not there, or not readable\n";
 }
+
+my $result = $client->editorial_location_move(59, { newParentNodeId => 2 });
+print "$result->{status} $result->{nodeId}\n";
 ```
 
-- Every operation of the contract is a method of the client: `list_classes`, `get_class`, `get_content`,
-  `get_content_by_remote_id`, `get_location`, `list_children`, `resolve_path`, `search`, `get_version`,
-  `get_open_api_document`. The required parameters are positional, in contract order; the optional ones go in a hash
-  reference after them by their snake_case name (`limit`, `offset`, `cursor`, `sort`, `order`, `class`, `depth`,
-  `lang`, `image_aliases`, `if_none_match` ...) or their name in the contract. `$client->call('listChildren',
+- Every operation of the contract is a method of the client, GET, POST, PUT, PATCH and DELETE alike: `get_content`,
+  `list_children`, `search`, `resolve_path`, the editorial operations (`editorial_drafts_create`,
+  `editorial_drafts_publish`, `editorial_location_move` ...), the media and access operations and the rest of
+  `->operations`. The required parameters are positional, in contract order, then the request body when the
+  operation requires one; the optional ones go in a hash reference after them by their snake_case name (`limit`,
+  `offset`, `cursor`, `sort`, `order`, `class`, `depth`, `lang`, `image_aliases`, `if_none_match` ..., and `body`
+  for an optional request body) or their name in the contract. A body is a hash reference with the names of the
+  API, sent as `application/json`; a list parameter is an array reference, sent comma separated.
+  `$client->resolve('/about-us')` reads the content at a URL alias and sends it as `urlAlias` and as `path`, so that
+  kernels from before `urlAlias` answer too. `$client->call('listChildren',
   { location_id => 2, limit => 10 })` takes every argument by name. Arguments are checked against the contract
   (types, enums, ranges) before anything is sent.
 - A method answers the decoded JSON: hashes and arrays, `undef` for null, JSON::PP::Boolean objects for true and false.
@@ -201,8 +209,8 @@ The same contract, generated for other platforms. The contract itself is describ
 
 ## Versions
 
-The first version is 0.0.1 (`$ExponentialCMS::Client::VERSION`, the distribution `ExponentialCMS-Client-0.0.1`). A
-version is a tag `v<version>` on `main`; a published version is never changed or replaced. The supported Perl versions
+The first version was 0.0.1; the current one is `$ExponentialCMS::Client::VERSION` (the distribution
+`ExponentialCMS-Client-<version>`). A version is a tag `v<version>` on `main`; a published version is never changed or replaced. The supported Perl versions
 only grow in a new version.
 
 ## Licensing

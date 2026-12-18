@@ -6,7 +6,7 @@ use warnings;
 
 use HTTP::Tiny ();
 
-our $VERSION = '0.0.1';
+our $VERSION = '0.0.2';
 
 sub new {
     my ($class, %settings) = @_;
@@ -22,7 +22,8 @@ sub request {
     my ($self, $request) = @_;
     my %headers = %{ $request->{headers} };
     delete $headers{'User-Agent'};
-    my $answer = $self->{tiny}->request($request->{method}, $request->{url}, { headers => \%headers });
+    my $answer = $self->{tiny}->request($request->{method}, $request->{url},
+        { headers => \%headers, defined $request->{body} ? (content => $request->{body}) : () });
     # 599: HTTP::Tiny's own status for no answer (connection, TLS, timeout); the reason is in the content
     if ($answer->{status} == 599) {
         my $why = $answer->{content} // 'no answer';

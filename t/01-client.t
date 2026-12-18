@@ -53,8 +53,58 @@ subtest 'the default language and path encoding' => sub {
     my $client = ExponentialCMS::Client->new(base_url => $base, http => $http, language => 'eng-GB');
     $client->get_content_by_remote_id('a b/ü');
     is $requests->[0]{url}, "$base/content/remote/a%20b%2F%C3%BC?lang=eng-GB", 'encoded segment, default language';
-    $client->call('resolvePath', { path => '/About-us' });
-    is $requests->[1]{url}, "$base/resolve?path=%2FAbout-us&lang=eng-GB", 'call by operationId';
+    $client->call('resolvePath', { url_alias => '/About-us' });
+    is $requests->[1]{url}, "$base/resolve?urlAlias=%2FAbout-us&lang=eng-GB", 'call by operationId';
+};
+
+subtest 'resolve sends the alias as urlAlias and as path' => sub {
+    my ($http, $requests) = fake(json_answer(200, fixture('content.json')));
+    my $client = ExponentialCMS::Client->new(base_url => $base, http => $http);
+    my $content = $client->resolve('/About us');
+    is $requests->[0]{url}, "$base/resolve?urlAlias=%2FAbout%20us&path=%2FAbout%20us", 'both names';
+    is $content->{name}, 'About us', 'the content';
+};
+
+subtest 'list parameters are sent comma separated' => sub {
+    my ($http, $requests) = fake(json_answer(200, '{}'), json_answer(200, '{}'));
+    my $client = ExponentialCMS::Client->new(base_url => $base, http => $http);
+    $client->access_check([qw(content/read content/edit)]);
+    is $requests->[0]{url}, "$base/access/check?functions=content%2Fread,content%2Fedit", 'functions';
+    $client->access_capabilities([2, 59]);
+    is $requests->[1]{url}, "$base/access/capabilities?nodeIds=2,59", 'nodeIds';
+    my $err = dies { $client->access_capabilities([2, 'three']) };
+    is $err->kind, 'invalid', 'a value of a list is checked';
+    is scalar @$requests, 2, 'and not sent';
+};
+
+subtest 'a request body is sent as JSON' => sub {
+    my ($http, $requests) = fake(json_answer(200, '{"status":"DONE","contentId":57,"nodeId":59,"version":null}'));
+    my $client = ExponentialCMS::Client->new(base_url => $base, http => $http);
+    my $result = $client->editorial_location_move(59, { newParentNodeId => 2 });
+    is $requests->[0]{method}, 'POST', 'POST';
+    is $requests->[0]{url}, "$base/editorial/locations/59/move", 'the URL';
+    is $requests->[0]{headers}{'Content-Type'}, 'application/json', 'the content type';
+    is(ExponentialCMS::Client::JSON::decode($requests->[0]{body}), { newParentNodeId => 2 }, 'the body');
+    is $result->{status}, 'DONE', 'the result';
+    my ($ok, $why) = ExponentialCMS::Client->check('EditorialContentResult', $result);
+    ok $ok, 'the result follows the schema' or diag $why;
+    my $err = dies { $client->editorial_location_move(59) };
+    is $err->kind, 'invalid', 'a required body';
+    like $err->message, qr/body is required/, 'says so';
+    is scalar @$requests, 1, 'and nothing is sent without it';
+};
+
+subtest 'an optional body, and a problem answer to it' => sub {
+    require JSON::PP;
+    my ($http, $requests) = fake({ status => 403, headers => { 'content-type' => 'application/problem+json' },
+        body => '{"type":"about:blank","title":"Forbidden","status":403,"code":"forbidden","detail":"Not allowed."}' });
+    my $client = ExponentialCMS::Client->new(base_url => $base, http => $http);
+    my $err = dies { $client->editorial_location_remove(59, { body => { moveToTrash => JSON::PP::false() } }) };
+    is $requests->[0]{method}, 'DELETE', 'DELETE';
+    is(ExponentialCMS::Client::JSON::decode($requests->[0]{body}), { moveToTrash => F() }, 'the body');
+    is $err->kind, 'api', 'a problem';
+    is $err->status, 403, 'its status';
+    is $err->code, 'forbidden', 'its code';
 };
 
 subtest 'children with every option, search, classes' => sub {
