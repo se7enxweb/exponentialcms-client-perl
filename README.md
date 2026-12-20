@@ -24,16 +24,14 @@ every day, validates it as OpenAPI 3.1, regenerates the client and opens a pull 
 
 ## Install
 
-```sh
-cpanm ExponentialCMS::Client
-```
-
-Until the distribution is on CPAN, install the tarball of a
+The distribution is not on CPAN yet. Until it is, install the tarball of a
 [GitHub release](https://github.com/se7enxweb/exponentialcms-client-perl/releases):
 
 ```sh
 cpanm https://github.com/se7enxweb/exponentialcms-client-perl/releases/download/v0.0.2/ExponentialCMS-Client-0.0.2.tar.gz
 ```
+
+Once it is on CPAN: `cpanm ExponentialCMS::Client`.
 
 ## Use
 
